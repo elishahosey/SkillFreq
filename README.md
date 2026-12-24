@@ -25,6 +25,9 @@ Explicit terminology is matched deterministically. Atomic technologies stay
 separate from broader fit concepts. AI review is requested only for ambiguity;
 SkillFreq does not call AI automatically.
 
+An opt-in [local Ollama reviewer](docs/local-reviewer.md) can provide a structured
+second opinion on flagged jobs while leaving the deterministic grade unchanged.
+
 ## Quick start
 
 With jobs imported and market data refreshed, run:
