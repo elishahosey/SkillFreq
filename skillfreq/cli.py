@@ -1,6 +1,6 @@
 import argparse
 import csv
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from .pipeline import run_links,fetch_links,create_file,extract_links,grade_csv,grade_database
 from .skills.jds.extract import process_all_jobs
@@ -110,6 +110,14 @@ def main() -> None:
         default=[],
         help="Normalized column name(s) used for upsert conflicts",
     )
+
+    notion = sub.add_parser('import-notion', help='Create confirmed applications in the Notion tracker')
+    notion.add_argument('--input', type=Path, required=True, help='Edited *-applications.csv')
+    notion.add_argument('--date-applied', '--application-date', type=date.fromisoformat, metavar='YYYY-MM-DD',
+                        help='Fallback for new applications without a date_applied value')
+    notion.add_argument('--date-from-filename', action='store_true',
+                        help='Use the filename date only when the row and --date-applied supply no date')
+    notion.add_argument('--dry-run', action='store_true', help='Preview without creating any pages')
 
     import_batch = sub.add_parser("import-batch", help="Import JobSpy, SkillFreq, and AI review outputs into PostgreSQL")
     import_batch.add_argument("--jobs-csv", required=True, help="Path to JobSpy jobs CSV")
@@ -356,6 +364,13 @@ def main() -> None:
             print(f"Loaded {result.rows} rows from {result.files} CSV files into {result.table} ({result.mode})")
         if result.log_file:
             print(f"Log file: {result.log_file}")
+    elif args.cmd == 'import-notion':
+        from .io.applications_to_notion import import_applications
+        counts = import_applications(args.input, date_applied=args.date_applied,
+                                     date_from_filename=args.date_from_filename, dry_run=args.dry_run)
+        if counts['failed']:
+            diagnostics.fail(RuntimeError('Notion import failed. See the summary above.'))
+            raise SystemExit(1)
     elif args.cmd == "import-batch":
         diagnostics.phase("Importing the analysis batch into PostgreSQL")
         result = import_skillfreq_batch(

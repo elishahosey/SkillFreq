@@ -32,10 +32,9 @@ Direct CSV grading is also available. AI is optional and does not run automatica
 Run `python -m skillfreq.cli grade`, or choose
 **Terminal → Run Task → Grade DB Jobs - Last 90 Days** in VS Code.
 It reads deduplicated titles and descriptions from `public.clean_jobs`, grades them
-with your current profile and rules, and automatically creates a timestamped CSV
-under `data/outputs/` plus its `.grading.yml` snapshot. The terminal prints the
-output path. Open the CSV to review lanes, fit, learning,
-confidence, apply decisions and full evidence in `grade_json`.
+with your current profile and rules, and creates a timestamped results CSV,
+an `-applications.csv` review copy and a `.grading.yml` snapshot under
+`data/outputs/`. The terminal prints the full results path.
 
 The window uses posting date. No input CSV or new scrape is needed. The DB view
 does not expose search-lane metadata, so the grader leaves that context blank and
@@ -136,11 +135,12 @@ scores role evidence, and produces fit, learning, confidence and apply decisions
 It does not scrape pages or call AI. It grades the rows supplied; it does not
 automatically substitute PostgreSQL's deduplicated job population.
 
-You receive two files:
+Each run produces three files.
 
 | Output | What to do with it |
 |---|---|
-| `results-9-12-26.csv` | Open it in Excel or your usual CSV viewer to review jobs |
+| `results-9-12-26-applications.csv` | Open in Excel to review jobs and mark applications |
+| `results-9-12-26.csv` | Retain the full descriptions and grading evidence. Saving this file in Excel can corrupt long `grade_json` values. |
 | `results-9-12-26.grading.yml` | Keep it with the CSV; it records the exact configuration used |
 
 Offline grading has no prevalence input, so learning is null/unavailable
@@ -238,6 +238,8 @@ their evidence. A high numeric score alone is not an instruction to apply.
 | Field | Meaning |
 |---|---|
 | `apply_decision` | `apply_now`, `manual_review` or `skip` |
+| `applied` | Starts as `FALSE` regardless of `apply_decision`. Change it to `TRUE` in `-applications.csv` after submitting an application. |
+| `date_applied` | Review CSV only. Enter the submission date as `YYYY-MM-DD` or leave it blank. See [Notion date options](../README.md#choose-the-application-date). |
 | `role_lane` | `target_lane`, `secondary_lane`, `bridge_lane`, `survival_lane` or `wrong_lane` |
 | `fit_quality` | `good_fit`, `possible_fit` or `weak_fit` under the conservative decision policy |
 | `fit_score` | Current-profile fit on a 0–100 scale |
@@ -252,6 +254,14 @@ their evidence. A high numeric score alone is not an instruction to apply.
 `pre_ai_score` currently equals `fit_score`. The legacy `required_total` counts
 detected scoring channels; use the typed requirement gaps inside `grade_json` for
 actual required/preferred missing skills.
+
+The review CSV keeps each job's original `id` and includes company and location
+when available. It shortens oversized text with an ellipsis and flattens excessive
+line breaks. For numeric IDs, import the `id` column as **Text** in Excel to keep
+leading zeros and long numbers intact. Save as **CSV UTF-8**.
+
+Edits stay in the review copy. Use a new output filename when grading again to
+avoid overwriting your edits and resetting `applied` to `FALSE`.
 
 For each promising posting, inspect required gaps, seniority and any exclusion
 signals. Review ambiguous jobs yourself or pass their evidence to your existing AI

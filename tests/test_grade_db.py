@@ -14,7 +14,7 @@ class GradeDatabaseTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.context = GradingContext.load()
-        cls.job = dict(source_job_id='00042', source_site='indeed',
+        cls.job = dict(source_job_id='00042', source_site='indeed', company='Example', location='Remote',
                        job_url='https://example.com/job/42', title='Data Engineer',
                        description='Build ETL data pipelines with PostgreSQL and Python. Maintain data quality.')
 
@@ -32,6 +32,8 @@ class GradeDatabaseTest(unittest.TestCase):
         connection.set_session.assert_called_once_with(readonly=True)
         query, parameters = cursor.execute.call_args.args
         self.assertIn('FROM public.clean_jobs', query)
+        self.assertIn('company', query)
+        self.assertIn('location', query)
         self.assertIn('date_posted >= CURRENT_DATE - %s', query)
         self.assertIn('ORDER BY date_posted DESC', query)
         self.assertTrue(query.endswith('LIMIT %s'))
@@ -84,7 +86,11 @@ class GradeDatabaseTest(unittest.TestCase):
             save.assert_not_called()
             with output.open(encoding='utf-8', newline='') as handle:
                 rows = list(csv.DictReader(handle))
+            self.assertEqual(rows[0]['applied'], 'FALSE')
             self.assertEqual(json.loads(rows[0]['grade_json']), json.loads(json.dumps(expected.deterministic_grade)))
+            with (output.parent / 'results-db-90-days-applications.csv').open(encoding='utf-8-sig', newline='') as handle:
+                review, = csv.DictReader(handle)
+            self.assertEqual((review['id'], review['company'], review['location']), ('00042', 'Example', 'Remote'))
             self.assertTrue(output.with_suffix('.grading.yml').exists())
             self.assertEqual(original.read_text(encoding='utf-8'), 'keep existing results')
 
@@ -99,7 +105,12 @@ class GradeDatabaseTest(unittest.TestCase):
             save.assert_not_called()
             with output.open(encoding='utf-8', newline='') as handle:
                 reader = csv.DictReader(handle)
+                self.assertIn('applied', reader.fieldnames)
                 self.assertIn('fit_score', reader.fieldnames)
+                self.assertEqual(list(reader), [])
+            with (output.parent / 'empty-applications.csv').open(encoding='utf-8-sig', newline='') as handle:
+                reader = csv.DictReader(handle)
+                self.assertEqual(reader.fieldnames[:3], ['id', 'applied', 'date_applied'])
                 self.assertEqual(list(reader), [])
 
     def test_cli_forwards_database_options(self):

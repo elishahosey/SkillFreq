@@ -14,7 +14,7 @@ def load_jobs_for_grading(since_days=90, limit=None, *, connect_timeout=10,
     """Read deduplicated postings by posting date using the existing clean_jobs view."""
     if since_days <= 0 or (limit is not None and limit <= 0):
         raise ValueError('since_days and limit must be greater than zero')
-    query = '''SELECT source_job_id, source_site, job_url, title, description
+    query = '''SELECT source_job_id, source_site, job_url, title, description, company, location
         FROM public.clean_jobs
         WHERE date_posted >= CURRENT_DATE - %s
         ORDER BY date_posted DESC NULLS LAST, source_site, source_job_id, job_url'''

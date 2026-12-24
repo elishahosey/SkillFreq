@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -73,6 +74,8 @@ class JobResult:
     role_lane: str
     source_site: str = ""
     deterministic_grade: dict = field(default_factory=dict)
+    company: str = ""
+    location: str = ""
 
 @dataclass
 class FailureRecord:
@@ -104,6 +107,7 @@ def build_job_result(job, context, prevalence=None, market_context=None):
     return JobResult(
         id=grade.job_id, source=clean_text(job.get('url') or job.get('source') or job.get('job_url')),
         source_site=clean_text(job.get('source_site') or job.get('site')),
+        company=clean_text(job.get('company')), location=clean_text(job.get('location')),
         search_lane=clean_text(job.get('search_lane')), search_term_used=clean_text(job.get('search_term_used')),
         review_priority=clean_text(job.get('review_priority')), score=grade.alignment_score,
         title=clean_text(job.get('title')), label=grade.label, matched=grade.matched,
@@ -126,11 +130,14 @@ def grading_market(context, use_market_data=True):
 
 
 def finish_grading(out_csv_path, results, context, persist=False):
+    # Both exports must see the same rows, even for a one-shot iterable.
+    results = list(results)
     write_results_csv(out_csv_path, results)
     # One complete versioned configuration snapshot per export, not per description.
     out_csv_path.with_suffix('.grading.yml').write_text(yaml.safe_dump({
         'grading_version': context.grading_version, 'taxonomy_version': context.taxonomy_version,
         'configuration': context.snapshot}, sort_keys=True), encoding='utf-8')
+    write_applications_csv(out_csv_path.with_name(f'{out_csv_path.stem}-applications.csv'), results)
     if persist:
         save_grades(results, context)
 
@@ -208,10 +215,42 @@ def write_results_csv(path: Path, results: Iterable[JobResult]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["id","source","title", "search_lane", "search_term_used", "review_priority", "score", "raw_match", "matched", "required_total",
+        w.writerow(["id", "applied", "source", "title", "search_lane", "search_term_used", "review_priority", "score", "raw_match", "matched", "required_total",
                     "missing", "matches", "description", "reason_codes", "fit_quality", "role_lane", "apply_decision", "source_site", "fit_score", "learning_score", "pre_ai_score", "confidence", "ai_review_required", "grading_version", "taxonomy_version", "grade_json", "learning_status"])
         for r in results:
-            w.writerow([r.id,r.source, r.title, r.search_lane, r.search_term_used, r.review_priority, f"{r.score:.3f}", r.label, r.matched, r.required_total, r.missing, r.matches_json, r.description, r.reason_codes, r.fit_quality, r.role_lane, r.apply_decision, r.source_site, *[r.deterministic_grade.get(k) for k in ("fit_score", "learning_score", "pre_ai_score", "confidence", "ai_review_required", "grading_version", "taxonomy_version")], json.dumps(r.deterministic_grade), r.deterministic_grade.get('learning_status')])
+            w.writerow([r.id, "FALSE", r.source, r.title, r.search_lane, r.search_term_used, r.review_priority, f"{r.score:.3f}", r.label, r.matched, r.required_total, r.missing, r.matches_json, r.description, r.reason_codes, r.fit_quality, r.role_lane, r.apply_decision, r.source_site, *[r.deterministic_grade.get(k) for k in ("fit_score", "learning_score", "pre_ai_score", "confidence", "ai_review_required", "grading_version", "taxonomy_version")], json.dumps(r.deterministic_grade), r.deterministic_grade.get('learning_status')])
+
+
+def _excel_text(value: str) -> str:
+    """Keep imported text literal and within Excel's per-cell limits."""
+    value = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', value)
+    value = value.replace('\r\n', '\n').replace('\r', '\n')
+    if value.count('\n') > 253:
+        value = value.replace('\n', ' ')
+    if value.lstrip().startswith(('=', '+', '-', '@')):
+        value = "'" + value
+    # Count UTF-16 units so an emoji cannot push a cell over the limit.
+    encoded = value.encode('utf-16-le')
+    if len(encoded) > 2 * 32767:
+        return encoded[:2 * 32766].decode('utf-16-le', errors='ignore') + '…'
+    return value
+
+
+def write_applications_csv(path: Path, results: list[JobResult]) -> None:
+    # An ID must remain an exact lookup key. Never truncate or escape it silently.
+    if any(_excel_text(r.id) != r.id for r in results):
+        raise ValueError('Cannot export a job ID safely to Excel without changing it')
+    with path.open('w', newline='', encoding='utf-8-sig') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['id', 'applied', 'date_applied', 'title', 'company', 'location', 'source', 'source_site',
+                         'fit_quality', 'role_lane', 'fit_score', 'apply_decision', 'matched',
+                         'missing', 'description'])
+        for r in results:
+            writer.writerow([r.id, 'FALSE', '', _excel_text(r.title), _excel_text(r.company),
+                             _excel_text(r.location), _excel_text(r.source), _excel_text(r.source_site),
+                             r.fit_quality, r.role_lane, r.deterministic_grade.get('fit_score'),
+                             r.apply_decision, r.matched, _excel_text(r.missing), _excel_text(r.description)])
+
 
 def write_failures_csv(path: Path, failures: Iterable[FailureRecord]) -> None:
     with path.open("w", newline="", encoding="utf-8") as f:

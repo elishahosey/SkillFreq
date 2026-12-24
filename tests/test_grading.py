@@ -186,15 +186,88 @@ class GradingTest(unittest.TestCase):
         from skillfreq.pipeline import build_job_result, finish_grading
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'grades.csv'
-            result = build_job_result(dict(self.jobs['obvious_target'], id='fixture', site='test'), self.context)
-            finish_grading(path, [result], self.context)
+            results = [
+                build_job_result(dict(self.jobs[name], id=name, site='test'), self.context)
+                for name in ('obvious_target', 'frontend')
+            ]
+            finish_grading(path, results, self.context)
             with path.open(newline='', encoding='utf-8') as stream:
-                rows = list(csv.DictReader(stream))
+                reader = csv.DictReader(stream)
+                self.assertEqual(reader.fieldnames[:4], ['id', 'applied', 'source', 'title'])
+                rows = list(reader)
+            self.assertEqual([row['applied'] for row in rows], ['FALSE', 'FALSE'])
+            self.assertEqual([row['apply_decision'] for row in rows], [r.apply_decision for r in results])
             grade = json.loads(rows[0]['grade_json'])
+            self.assertNotIn('applied', grade)
             self.assertEqual(rows[0]['role_lane'], grade['role_lane'])
             self.assertEqual(rows[0]['source_site'], 'test')
             self.assertIn('raw_match', rows[0])
             self.assertTrue(path.with_suffix('.grading.yml').exists())
+
+    def test_applications_csv_round_trip(self):
+        from skillfreq.pipeline import grade_csv
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'jobs.csv'
+            full = source.with_name('grades.v1.csv')
+            review = source.with_name('grades.v1-applications.csv')
+            with source.open('w', newline='', encoding='utf-8') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(['id', 'site', 'job_url', 'title', 'company', 'location', 'description'])
+                writer.writerow(['00042', 'test', 'https://example.test/42', 'Engineer, Data',
+                                 'Café "Data", Inc.', 'Denver, CO', 'Build "ETL", SQL\nMaintain pipelines.'])
+                writer.writerow(['job-2', 'test', 'https://example.test/2', 'Designer', '', '', 'Design UIs.'])
+            grade_csv(source, full, context=self.context, use_market_data=False)
+            with full.open(newline='', encoding='utf-8') as stream:
+                grades = list(csv.DictReader(stream))
+            with review.open(newline='', encoding='utf-8-sig') as stream:
+                reader = csv.DictReader(stream, strict=True)
+                self.assertEqual(reader.fieldnames, [
+                    'id', 'applied', 'date_applied', 'title', 'company', 'location', 'source', 'source_site',
+                    'fit_quality', 'role_lane', 'fit_score', 'apply_decision', 'matched', 'missing', 'description'])
+                rows = list(reader)
+            self.assertEqual([row['id'] for row in rows], ['00042', 'job-2'])
+            self.assertEqual([row['date_applied'] for row in rows], ['', ''])
+            self.assertNotIn('date_applied', grades[0])
+            self.assertEqual([row['applied'] for row in rows], ['FALSE', 'FALSE'])
+            self.assertEqual([row['company'] for row in rows], ['Café "Data", Inc.', ''])
+            self.assertEqual([row['location'] for row in rows], ['Denver, CO', ''])
+            for row, grade in zip(rows, grades, strict=True):
+                self.assertNotIn(None, row)
+                for key in row.keys() - {'date_applied', 'company', 'location'}:
+                    self.assertEqual(row[key], grade[key], key)
+
+    def test_only_review_copy_limits_excel_cells(self):
+        from skillfreq.pipeline import build_job_result, finish_grading
+        result = build_job_result(dict(self.jobs['obvious_target'], id='job-1'), self.context)
+        result.description = 'a' * 32765 + '🚀' * 10
+        result.company = '=1+1'
+        result.location = 'Remote\x00'
+        result.missing = 'data\n' * 300
+        with tempfile.TemporaryDirectory() as directory:
+            full = Path(directory) / 'grades.csv'
+            finish_grading(full, iter([result]), self.context)
+            with full.open(newline='', encoding='utf-8') as stream:
+                grade, = csv.DictReader(stream, strict=True)
+            with full.with_name('grades-applications.csv').open(newline='', encoding='utf-8-sig') as stream:
+                review, = csv.DictReader(stream, strict=True)
+            self.assertEqual(grade['description'], 'a' * 32765 + '🚀' * 10)
+            self.assertEqual(grade['missing'], 'data\n' * 300)
+            self.assertEqual(json.loads(grade['grade_json']), json.loads(json.dumps(result.deterministic_grade)))
+            self.assertEqual(review['description'], 'a' * 32765 + '…')
+            self.assertEqual(review['company'], "'=1+1")
+            self.assertEqual(review['location'], 'Remote')
+            for value in review.values():
+                self.assertLessEqual(len(value.encode('utf-16-le')), 2 * 32767)
+                self.assertLessEqual(value.count('\n'), 253)
+
+    def test_unsafe_id_does_not_create_a_misleading_review_key(self):
+        from skillfreq.pipeline import build_job_result, write_applications_csv
+        result = build_job_result(dict(self.jobs['obvious_target'], id='=1+1'), self.context)
+        with tempfile.TemporaryDirectory() as directory:
+            review = Path(directory) / 'grades-applications.csv'
+            with self.assertRaisesRegex(ValueError, 'job ID'):
+                write_applications_csv(review, [result])
+            self.assertFalse(review.exists())
 
     def test_resume_consumers_resolve_references(self):
         from skillfreq.resume_router import load_roles_config, suggest_resume_variant
